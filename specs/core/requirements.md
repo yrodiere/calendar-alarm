@@ -78,6 +78,8 @@ Use Material Design controls in the Android companion. Display snooze, unanswere
 
 At an eligible reminder’s deadline, the phone triggers the alarm on the connected watch, including when the phone is in deep Doze. The alarm may bring Calendar Alarm to the foreground. Show the alarm immediately and use that same session to refresh the watch’s upcoming reminders. If the phone subsequently disconnects, the watch must ring for the next reminder confirmed for offline delivery. A phone trigger and a cached wakeup for the same reminder produce one alarm and preserve any snooze or dismissal. A connected alarm must still ring at its deadline when the watch cannot accept more upcoming reminders. Preserve active snoozes and cache the next 24 eligible future reminder deadlines found by the scan, or fewer if watch capacity is lower, regardless of how far ahead they fall.
 
+Opening the watchapp shows the title “Calendar alarm” and the section heading “Upcoming” above a full-width list of stored future reminders and snoozes, ordered by deadline, with the title and local reminder time. The standard Pebble menu supports Up and Down, native scroll indicators, and touch scrolling on touch-capable watches.
+
 ## CORE-011 Supported devices
 
 Ship the watchapp for Pebble 2 Duo, Pebble Round 2 and Pebble Time 2. Add later models once their SDK target is available and verified. The Android companion requires Android 15 (API 35) or later. Its launcher label and screen title both read “Calendar Alarm Companion for Pebble”.

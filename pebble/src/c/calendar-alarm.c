@@ -11,6 +11,9 @@ static Handled history[HISTORY_SIZE];
 enum { HISTORY_KEY = 200 };
 static Window *window;
 static TextLayer *heading, *body, *actions;
+static MenuLayer *upcoming_menu;
+static int upcoming_rows[ROWS], upcoming_count;
+static bool upcoming_dirty = true;
 static ActionBarLayer *action_bar;
 static GBitmap *snooze_icon, *dismiss_icon;
 static char start_text[40];
@@ -77,6 +80,55 @@ static void release_light(void) {
   if (light_until) {
     light_enable(false);
     light_until = 0;
+  }
+}
+
+static uint16_t menu_rows(MenuLayer *menu, uint16_t section, void *ctx) {
+  return upcoming_count ? upcoming_count : 1;
+}
+
+static int16_t header_height(MenuLayer *menu, uint16_t section, void *ctx) {
+  return 48;
+}
+
+static void draw_header(GContext *ctx, const Layer *cell, uint16_t section, void *data) {
+  graphics_context_set_text_color(ctx, GColorBlack);
+  GRect frame = layer_get_bounds(cell);
+  graphics_draw_text(ctx, "Calendar alarm", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+      GRect(0, 0, frame.size.w, 28), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, "Upcoming", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+      GRect(0, 26, frame.size.w, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
+static void draw_reminder(GContext *ctx, const Layer *cell, MenuIndex *index, void *data) {
+  if (!upcoming_count) {
+    menu_cell_basic_draw(ctx, cell, "No reminders", NULL, NULL);
+    return;
+  }
+  Reminder *row = &rows[upcoming_rows[index->row]];
+  time_t due = row->due;
+  char when[32];
+  strftime(when, sizeof(when), "%a %d %b %H:%M", localtime(&due));
+  menu_cell_basic_draw(ctx, cell, row->title, when, NULL);
+}
+
+static void refresh_upcoming(uint32_t now) {
+  int sorted[ROWS], count = 0;
+  for (int i = 0; i < ROWS; i++) {
+    if ((!pending(&rows[i]) && rows[i].state != SNOOZED) || rows[i].due <= now) continue;
+    int pos = count++;
+    while (pos && rows[sorted[pos - 1]].due > rows[i].due) {
+      sorted[pos] = sorted[pos - 1];
+      pos--;
+    }
+    sorted[pos] = i;
+  }
+  if (upcoming_dirty || count != upcoming_count ||
+      memcmp(sorted, upcoming_rows, count * sizeof(*sorted))) {
+    memcpy(upcoming_rows, sorted, count * sizeof(*sorted));
+    upcoming_count = count;
+    menu_layer_reload_data(upcoming_menu);
+    upcoming_dirty = false;
   }
 }
 
@@ -304,6 +356,17 @@ static bool reconcile(bool alarm_finished) {
     return false;
   }
   alarm_colors();
+  bool browsing = ringing < 0 && !phone_session && !confirmation;
+  Layer *list = menu_layer_get_layer(upcoming_menu);
+  if (browsing == layer_get_hidden(list)) {
+    app_touch_navigation_enable(browsing);
+    layer_set_hidden(list, !browsing);
+    if (browsing) menu_layer_set_click_config_onto_window(upcoming_menu, window);
+    else action_bar_layer_add_to_window(action_bar, window);
+  }
+  layer_set_hidden(text_layer_get_layer(heading), browsing);
+  layer_set_hidden(text_layer_get_layer(body), browsing);
+  layer_set_hidden(text_layer_get_layer(actions), browsing);
   layer_set_hidden(action_bar_layer_get_layer(action_bar), ringing < 0 && !confirmation);
   if (confirmation && ringing < 0) {
     text_layer_set_text(heading, "");
@@ -317,17 +380,14 @@ static bool reconcile(bool alarm_finished) {
     text_layer_set_text(actions, "");
     return true;
   }
-  if (ringing >= 0) {
-    alarm_details(now);
-    alarm_layout();
+  if (browsing) {
+    refresh_upcoming(now);
+    return true;
   }
-  text_layer_set_text(heading, ringing >= 0 ? start_text : "Calendar Alarm");
-  text_layer_set_text(body, ringing >= 0 ? rows[ringing].title :
-                      next >= 0 ? rows[next].title : "No reminders scheduled");
-  if (ringing < 0 && next >= 0) {
-    time_t at = rows[next].due;
-    strftime(details, sizeof(details), "%a %H:%M", localtime(&at));
-  } else if (ringing < 0) details[0] = 0;
+  alarm_details(now);
+  alarm_layout();
+  text_layer_set_text(heading, start_text);
+  text_layer_set_text(body, rows[ringing].title);
   text_layer_set_text(actions, details);
   return true;
 }
@@ -381,6 +441,7 @@ static void worker_message(uint16_t type, AppWorkerMessage *message) {
 }
 
 static void receive(DictionaryIterator *d, void *ctx) {
+  upcoming_dirty = true;
   if (integer(d, MESSAGE_KEY_Version) != 1) return;
   uint32_t candidate = integer(d, MESSAGE_KEY_Installation);
   if (!installation && candidate && persist_write_int(INSTALLATION_KEY, candidate) == (int)sizeof(candidate))
@@ -510,6 +571,15 @@ int main(void) {
   persist_read_data(SETTINGS, &settings, sizeof(settings));
   if (persist_exists(WAKE_ID)) wakeup_query(persist_read_int(WAKE_ID), &armed);
   window = window_create();
+  Layer *root = window_get_root_layer(window);
+  upcoming_menu = menu_layer_create(layer_get_bounds(root));
+  scroll_layer_set_shadow_hidden(menu_layer_get_scroll_layer(upcoming_menu), false);
+  menu_layer_set_callbacks(upcoming_menu, NULL, (MenuLayerCallbacks){
+    .get_num_rows = menu_rows, .draw_row = draw_reminder,
+    .get_header_height = header_height, .draw_header = draw_header
+  });
+  layer_set_hidden(menu_layer_get_layer(upcoming_menu), true);
+  layer_add_child(root, menu_layer_get_layer(upcoming_menu));
   heading = label();
   body = label();
   actions = label();
@@ -544,5 +614,6 @@ int main(void) {
   text_layer_destroy(actions);
   text_layer_destroy(body);
   text_layer_destroy(heading);
+  menu_layer_destroy(upcoming_menu);
   window_destroy(window);
 }
