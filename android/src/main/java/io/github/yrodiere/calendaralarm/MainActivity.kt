@@ -176,7 +176,15 @@ class MainActivity : AppCompatActivity() {
         val result = status.getString("testResult", "").orEmpty()
         testResult.text = result
         testResult.visibility = if (result.isEmpty()) View.GONE else View.VISIBLE
-        syncStatus?.text = status.getString("message", "Reading calendar…")
+        syncStatus?.let { label ->
+            val watchStatus = status.getString("message", "Reading calendar…")
+            val deadline = status.getLong("phoneDeadline", 0)
+            label.text = if (deadline > java.time.Instant.now().epochSecond) {
+                val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                    java.text.DateFormat.SHORT).format(java.util.Date(deadline * 1000))
+                "Next phone alarm $time\n$watchStatus"
+            } else watchStatus
+        }
         if (page == Page.UPCOMING) showUpcoming()
         if (page != Page.SETTINGS) return
         val installed = status.getString("watchRelease", null)
@@ -225,7 +233,7 @@ class MainActivity : AppCompatActivity() {
             reminderTitle(children, row.getString("title"), source)
             val body = MaterialR.style.TextAppearance_Material3_BodyMedium
             label(children, format.format(java.util.Date(deadline * 1000)), body)
-            label(children, delivery, body).apply {
+            label(children, "Offline copy · $delivery", body).apply {
                 gravity = Gravity.END
                 setTypeface(typeface, android.graphics.Typeface.ITALIC)
             }

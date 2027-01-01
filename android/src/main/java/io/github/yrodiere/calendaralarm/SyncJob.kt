@@ -150,7 +150,8 @@ class SyncJob : JobService() {
         if (expired.isNotEmpty()) delivered.edit().apply { expired.forEach { remove(it) } }.store()
         val byDeadline = desired.entries.sortedBy { it.key.substringAfter(':').toLong() }
         val (elapsed, upcoming) = byDeadline.partition { it.key.substringAfter(':').toLong() <= now }
-        DeadlineReceiver.schedule(this, upcoming.firstOrNull()?.key?.substringAfter(':')?.toLong())
+        val nextDeadline = upcoming.firstOrNull()?.key?.substringAfter(':')?.toLong()
+        DeadlineReceiver.schedule(this, nextDeadline)
         val state = getSharedPreferences("status", 0)
         val snapshot = JSONArray()
         upcoming.forEach {
@@ -158,7 +159,7 @@ class SyncJob : JobService() {
             row.put("sourceCalendar", reader.calendarByOccurrence[row.getLong("id")])
             snapshot.put(row)
         }
-        state.edit().putString("upcoming", snapshot.toString()).apply()
+        state.edit().putString("upcoming", snapshot.toString()).putLong("phoneDeadline", nextDeadline ?: 0L).apply()
         val watchId = connectedWatchId()
         state.edit().apply {
             if (watchId == null || state.getString("currentWatch", null) != watchId) remove("verifiedWatch")
@@ -186,8 +187,8 @@ class SyncJob : JobService() {
             val launchable = elapsed.filter { !delivered.contains(it.key) && canLaunch(it.key) }
             state.edit().remove("verifiedWatch").apply()
             val correctCache = calendarAccess && WatchInventory.needsForegroundSync(known.all, desired, now)
-            if (!link.open(allowLaunch = launchable.isNotEmpty() || correctCache)) {
-                status("${desired.size} calendar reminders · waiting for next alarm to refresh watch")
+            if (!link.open(allowLaunch = resend || launchable.isNotEmpty() || correctCache)) {
+                status("Offline copies refresh when Calendar Alarm opens")
                 return
             }
             state.edit().putString("verifiedWatch", watchId.takeIf { link.installation != null }).apply()
